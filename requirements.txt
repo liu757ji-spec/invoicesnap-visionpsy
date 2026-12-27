@@ -1,0 +1,5 @@
+# Only needed for the real-model backend; mock backend + validator are stdlib-only.
+transformers>=5.9
+torch>=2.4
+torchvision
+pillow

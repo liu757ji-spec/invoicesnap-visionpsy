@@ -1,0 +1,113 @@
+# InvoiceSnap — VisionPsy Hackathon (Track 01 · Everyday apps)
+
+**One line:** Snap a supplier invoice or receipt photo; VisionPsy2 (running locally)
+reads it, and InvoiceSnap turns the answer into a checked ledger row — with every
+number verified by deterministic code before it touches your books.
+
+Built by Ji Builds. AI assistance disclosed: code and docs drafted with an AI
+assistant; all sample data is fictional; model outputs in RESULTS.md are recorded
+verbatim from real runs (mock runs are labelled as mock).
+
+## Who it helps
+Micro-sellers and solo operators who receive supplier invoices as phone photos.
+Today they retype them into a spreadsheet (or never record them, so profit is a
+guess). InvoiceSnap: photo in → structured fields out → arithmetic check →
+exception flag if the invoice doesn't add up → CSV row ready for the profit ledger
+(reuses the Ji Builds ProfitRecon reconciliation logic).
+
+## What VisionPsy2 does here (and what it doesn't)
+- VisionPsy2-850M reads the image and answers a strict JSON extraction prompt
+  (vendor, date, invoice no., line items, subtotal, tax, shipping, total, currency).
+- Deterministic code validates: JSON schema, line items sum to subtotal,
+  subtotal + tax + shipping = total (difference must be 0.00), date sanity.
+- Mismatches become an exception list for human correction — the model never
+  silently writes money into the ledger. Corrections are shown in the demo.
+
+## Setup
+- Python ≥ 3.10. Mock backend, validator and tests are **stdlib-only** —
+  nothing to install to verify the pipeline.
+- Real-model backend only: `pip install -r requirements.txt`
+  (transformers ≥ 5.9, torch ≥ 2.4, torchvision, pillow), per the official
+  repo https://github.com/tether-ai-research/qvac-visionpsy2.
+- No API keys, no network calls at inference time: the model runs locally.
+
+## Model version
+- Primary: **`qvac/VisionPsy2-850M`** (QVAC VisionPsy2, fine-tuned from
+  Qwen3.5-0.8B, Apache 2.0), loaded with stock Transformers
+  `AutoModelForImageTextToText` (no `trust_remote_code`), bf16,
+  `device_map="auto"`, `max_new_tokens=1024`.
+- Fallbacks if RAM-bound: `--model qvac/VisionPsy2-490M`, or the GGUF build
+  `qvac/VisionPsy2-850M-GGUF` (q4_k_m-imat, ~578 MB) via llama.cpp.
+- Message format follows the official example: image before the question,
+  `enable_thinking=False`.
+
+## Device
+- Development / mock verification: Linux x86-64 VM, 4 vCPU, ~8 GB RAM,
+  Python 3.12, CPU only (no GPU). Mock runs and all unit tests pass there.
+- Real-model runs (window 11–17 Jan 2027): same machine class, CPU bf16
+  (490M/GGUF if 850M is too slow in 8 GB); exact device + timings recorded
+  per example in RESULTS.md.
+
+## Run it
+
+Mock backend (no model download, proves the pipeline end to end):
+```bash
+python3 invoicesnap.py --image samples/invoice-clean.png --backend mock
+python3 invoicesnap.py --image samples/invoice-blurry.png --backend mock   # exits 2: exception flagged
+python3 -m unittest discover tests -v    # 5 tests, stdlib only
+```
+Expected: clean sample prints a ledger CSV row with total 134.36 and
+"difference 0.00"; blurry sample prints an EXCEPTIONS block (mock misread
+total caught by the validator) and exits with code 2.
+
+Real model:
+```bash
+pip install -r requirements.txt
+python3 invoicesnap.py --image samples/invoice-clean.png --backend transformers
+python3 invoicesnap.py --image samples/invoice-clean.png --backend transformers --model qvac/VisionPsy2-490M
+```
+
+## Prompt (verbatim, source of truth: `prompts.py`)
+```
+Read this supplier invoice or receipt image and extract the data.
+Reply with ONLY a JSON object, no markdown fences, no explanation, in exactly this shape:
+{
+  "vendor": "string or null",
+  "invoice_no": "string or null",
+  "date": "YYYY-MM-DD or null",
+  "currency": "ISO code like USD, INR, CNY or null",
+  "line_items": [
+    {"description": "string", "qty": number, "unit_price": number, "amount": number}
+  ],
+  "subtotal": number or null,
+  "tax": number or null,
+  "shipping": number or null,
+  "total": number or null
+}
+Rules:
+- Copy numbers exactly as printed; do not compute or guess missing values, use null.
+- If a value is unreadable, use null rather than inventing it.
+- Keep line items in the order they appear.
+```
+Design choice: the model copies, code computes. Any arithmetic disagreement
+is surfaced as an exception for human correction instead of being silently
+"fixed" by the model.
+
+## License
+MIT (see LICENSE). VisionPsy2 model weights are Apache 2.0 (QVAC/Tether).
+
+## Files
+- `invoicesnap.py` — CLI: extract → validate → ledger CSV row + exception report
+- `prompts.py` — extraction prompt + JSON schema (single source of truth)
+- `validate.py` — deterministic checks (schema, sums, dates), zero dependencies
+- `backends.py` — mock backend + Transformers backend (lazy import)
+- `samples/` — 3 fictional invoice images (clean / blurry / confusing layout)
+  generated by `samples/make_samples.py`; ground truth in `samples/ground_truth.json`
+- `RESULTS.md` — the three required examples + tricky case (filled from real runs)
+- `SUBMISSION.md` — DoraHacks checklist + video script outline
+
+## Status
+Prototype skeleton prepared before the hackathon window (allowed: plan, test
+VisionPsy2, prepare datasets, build a prototype). Meaningful improvement during
+11–17 Jan 2027: real-model runs on all samples, correction UI flow, RESULTS.md
+with verbatim model answers. Not submitted unchanged from before the window.
